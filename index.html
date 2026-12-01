@@ -8540,10 +8540,11 @@ async function _bioPdf(C, withPassport) {
     var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
     for (var i = 0; i < pages.length; i++) {
       var cv = await window.html2canvas(pages[i], { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
-      var w = 210 - 16, hh = cv.height * w / cv.width, maxH = 297 - 16;
+      var mg = C.layout === 'refaah' ? 3.5 : 8, top = C.layout === 'refaah' ? 5 : 8;   // Refaah prints edge to edge (narrow margins)
+      var w = 210 - 2 * mg, hh = cv.height * w / cv.width, maxH = 297 - 2 * top;
       if (hh > maxH) { w = w * maxH / hh; hh = maxH; }
       if (i) pdf.addPage();
-      pdf.addImage(cv.toDataURL('image/jpeg', 0.88), 'JPEG', (210 - w) / 2, 8, w, hh);
+      pdf.addImage(cv.toDataURL('image/jpeg', 0.88), 'JPEG', (210 - w) / 2, top, w, hh);
     }
     var out = pdf.output('datauristring'); return out.slice(out.indexOf('base64,') + 7);
   } finally { fr.remove(); }
@@ -8680,7 +8681,7 @@ function _bioHtml(C) {
     var rph = function(i, h, t) { return '<div class="rph" style="height:' + h + '">' + (C.photos[i] ? '<img src="' + e(C.photos[i]) + '" alt="">' : '<span>' + t + '</span>') + '</div>'; };
     var pdR = function(en, ar, v) { return '<tr><td style="font-size:9px">' + en + '</td><td class="vv" style="font-size:10px">' + tR(v) + '</td><td class="l2" style="font-size:9px">' + ar + '</td></tr>'; };
     var lr = function(en, ar, a, b) { return '<tr><td class="l1">' + en + '</td><td class="tk">' + a + '</td><td class="tk">' + b + '</td><td class="l2">' + ar + '</td></tr>'; };
-    html = '<div class="pg refa"><img class="rb" src="data:image/jpeg;base64,' + _BIO_REFAAH_BANNER + '" alt="" style="height:44mm;object-fit:contain;object-position:left top">' +
+    html = '<div class="pg refa"><img class="rb" src="data:image/jpeg;base64,' + _BIO_REFAAH_BANNER + '" alt="">' +
       '<table style="margin-top:3px"><tr><td class="l1" style="width:16%">NAME IN FULL</td><td class="vv" style="font-size:13px">' + tR(name) + '</td><td class="l2" style="width:16%">الاسم الكامل</td></tr></table>' +
       '<table style="margin-top:-1.5px"><tr><td class="l1" style="width:16%">POST APPLIED</td><td class="vv">' + tR(uR(r.position || r.job_title || 'DOMESTIC HELPER')) + '</td><td class="l2" style="width:15%">منصب التطبيقية</td><td class="l1" style="width:11%">REF NO.</td><td class="vv" style="width:22%">RSR - ' + e(r.ref_no || r.display_id || '') + '</td></tr></table>' +
       '<div style="display:flex;gap:0;margin-top:-1.5px"><table style="flex:1">' +
@@ -8749,6 +8750,8 @@ function _bioHtml(C) {
       (C.passport ? '<div style="text-align:center"><img src="' + e(C.passport) + '" style="max-width:100%;max-height:235mm;border:1px solid #cbd5e1" alt=""></div>' : '<div class="ph" style="height:120mm"><span>Passport copy — upload it in the Documents tab (type Passport, image) or from the applicant form to show it here</span></div>') +
       '<div class="ft">' + foot.map(e).join(' &nbsp;|&nbsp; ') + '</div></div>';
   }
+  // Refaah: like the office's own Word CV — narrow page margins and the letterhead stretched across the full width of the top
+  if (C.layout === 'refaah') css += '@page{size:A4;margin:5mm 3.5mm 5mm 3.5mm}.pg.refa{width:203mm}.refa .rb{width:100%;height:40mm;object-fit:fill;display:block;margin:0 0 3mm}';
   return '<!doctype html><html><head><meta charset="utf-8"><title>Bio-data ' + e(name) + '</title><style>' + css + '</style></head><body>' + html + '</body></html>';
 }
 
