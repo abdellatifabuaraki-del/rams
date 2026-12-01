@@ -13719,7 +13719,15 @@ function renderAccounting() {
   // Only the tabs this role may open are shown (Roles & Permissions); open the current one if allowed, else the first allowed
   _accApplyTabs();
   if (!_accTabAllowed(currentAccTab)) { var _none = document.getElementById('acc-overview'); if (_none) _none.innerHTML = '<div class="card" style="padding:24px;color:var(--muted)">Your role has no accounting sections.</div>'; return; }
-  if (currentAccTab === 'overview') renderAccOverview(); else switchAccTab(currentAccTab);
+  // Open the tab once; afterwards only REDRAW it. (Re-opening it here re-ran the tab's data loading, whose
+  // completion called renderAccounting again — on the Ledger tab that became an endless request loop that froze
+  // the app and used up the request limit, so other pages could not load.)
+  var _sec = document.getElementById('acc-' + currentAccTab);
+  if (!_sec || !_sec.classList.contains('active')) switchAccTab(currentAccTab);
+  else {
+    var _redraw = { overview: renderAccOverview, ledger: renderLedger, agents: renderAgentGrid, commissions: renderCommissions, employers: renderEmployerFees, invoices: renderInvoices }[currentAccTab];
+    if (_redraw) _redraw();
+  }
   if (typeof recalcOfficeLedgerBalances === 'function') recalcOfficeLedgerBalances();
   // Update Employers tab badge
   var _pendingFeeCount = getScopedEmployerFees().filter(function(f){ return f.status === 'Pending'; }).length;
