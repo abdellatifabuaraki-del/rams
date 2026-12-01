@@ -3988,15 +3988,31 @@ function _markFresh(key) {
 }
 
 // ── Per-page fetch map ────────────────────────────────────────────────
+// Accounting: refresh only what the open tab shows, and only what this role may read (fewer requests, no 403 loops)
+function _accFetchForTab() {
+  var t = (typeof currentAccTab !== 'undefined' && currentAccTab) || 'overview';
+  var ok = function(tab) { return typeof _accTabAllowed !== 'function' || _accTabAllowed(tab); };
+  var jobs = [];
+  var want = {
+    overview:    ['expenses', 'agents', 'fees', 'ledger', 'office', 'commissions', 'rules'],
+    agents:      ['agents'], ledger: ['agents', 'ledger'], commissions: ['agents', 'commissions'],
+    expenses:    ['expenses'], employers: ['fees'], rules: ['rules'], office: ['office'], reports: [], invoices: [], controls: []
+  }[t] || [];
+  var can = { expenses: ok('expenses'), agents: ok('agents'), fees: ok('employers'), ledger: ok('ledger'), office: ok('office'), commissions: ok('commissions'), rules: ok('rules') };
+  var run = { expenses: function() { return _smartFetch('expenses'); }, agents: function() { return fetchAgents(); }, fees: function() { return apiFetchEmployerFees(); },
+    ledger: function() { return apiFetchAgentLedger(); }, office: function() { return apiFetchOfficeLedger(); }, commissions: function() { return apiFetchCommissions(); }, rules: function() { return apiFetchCountryRules(); } };
+  want.forEach(function(k) { if (can[k]) jobs.push(Promise.resolve().then(run[k]).catch(function() {})); });
+  return Promise.all(jobs);
+}
 var _pageFetchMap = {
-  dashboard:   function() { return _smartSync(['applicants','jobs','expenses','agents']); },
+  dashboard:   function() { return _smartSync(['applicants','jobs','agents'].concat(typeof _accTabAllowed !== 'function' || _accTabAllowed('expenses') ? ['expenses'] : [])); },
   inquiries:   function() { return fetchInquiries(); },
   complaints:  function() { return apiFetchComplaints(); },
   applicants:  function() { return Promise.all([_apPoll(), _smartFetch('agents')]); },
   pipeline:    function() { return Promise.all([_smartFetch('applicants'), _smartFetch('agents')]); },
   jobs:        function() { return _smartFetch('jobs'); },
   documents:   function() { if (currentPage === 'documents' && typeof renderDocs === 'function') renderDocs(); return Promise.resolve(); },
-  accounting:  function() { return Promise.all([_smartFetch('expenses'), fetchAgents(), apiFetchEmployerFees(), apiFetchAgentLedger(), apiFetchOfficeLedger(), apiFetchCommissions(), apiFetchCountryRules()]); },
+  accounting:  function() { return _accFetchForTab(); },
   settings:    function() { return _smartFetch('users'); },
   audit:       function() { return _smartFetch('audit'); },
   analytics:   function() { return _smartSync(['applicants','jobs']); },
@@ -13661,7 +13677,7 @@ function switchAccTab(tab, el) {
   if (tab === 'rules')        renderCountryRules();
   if (tab === 'reports')      renderReports();
   if (tab === 'office')       renderOffice();
-  if (tab === 'invoices')     renderInvoices();
+  if (tab === 'invoices')     { renderInvoices(); if (_isLiveSession()) apiFetchInvoices().then(function() { if (currentAccTab === 'invoices') renderInvoices(); }).catch(function() {}); }   // fresh list on opening (the background refresh only runs on this tab)
 }
 
 // ── RENDER ACCOUNTING (main entry) ───────────────────────────────────
@@ -20174,6 +20190,9 @@ function _startInvoiceSync() {
   if (_invoiceSyncTimer) return;
   function _tick() {
     if (!window._ramsSessionToken) { _invoiceSyncTimer = setTimeout(_tick, 5000); return; }
+    // only while the Invoices tab is open and visible, and only for roles that may read invoices (it used to run every 3 s on every page)
+    var onTab = currentPage === 'accounting' && typeof currentAccTab !== 'undefined' && currentAccTab === 'invoices' && !document.hidden;
+    if (!onTab || (typeof _accTabAllowed === 'function' && !_accTabAllowed('invoices'))) { _invoiceSyncTimer = setTimeout(_tick, 15000); return; }
     apiFetch(_invQuery(0)).then(function(r) {
       if (!r || !r.ok || !Array.isArray(r.data)) return;
       var latestTs = r.data.reduce(function(max, row) {
@@ -20189,7 +20208,7 @@ function _startInvoiceSync() {
         if (currentPage === 'accounting' && !(ov && ov.classList.contains('active'))) renderInvoices();
       }
     }).catch(function(){});
-    _invoiceSyncTimer = setTimeout(_tick, 3000);
+    _invoiceSyncTimer = setTimeout(_tick, 15000);
   }
   _invoiceSyncTimer = setTimeout(_tick, 3000);
 }
