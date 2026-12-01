@@ -7011,7 +7011,7 @@ function openCmd() {
 }
 function closeCmd() { document.getElementById('cmd-overlay').classList.remove('open'); }
 
-const CMD_PAGES = Object.entries(PAGE_TITLES).map(([k,v]) => ({ label: v, icon: '📄', action: () => nav(k), sub: 'Page' }));
+const CMD_PAGES = Object.entries(PAGE_TITLES).map(([k,v]) => ({ page: ({ joborders: 'jobs' })[k] || k, label: v, icon: '📄', action: () => nav(k), sub: 'Page' }));
 const CMD_ACTIONS = [
   { label: 'New Applicant', icon: '👤', action: openAddApplicant, sub: 'Action' },
   { label: 'Record Expense', icon: '💰', action: openAddExpense, sub: 'Action' },
@@ -7043,7 +7043,7 @@ function renderCmd() {
     .concat(window._cmdSrv && window._cmdSrv.q === q ? window._cmdSrv.rows : [])
     .filter(a => { if (_seen[a.id]) return false; _seen[a.id] = 1; return true; })
     .map(a => ({ label: a.name, icon: '👤', action: () => { closeCmd(); openDrawer(a.id); }, sub: `${a.displayId||a.id} · ${a.status}` }));
-  const pageItems = CMD_PAGES.filter(i => !q || i.label.toLowerCase().includes(q));
+  const pageItems = CMD_PAGES.filter(i => (typeof canAccessPage !== 'function' || canAccessPage(i.page)) && (!q || i.label.toLowerCase().includes(q)));
   const actionItems = CMD_ACTIONS.filter(i => !q || i.label.toLowerCase().includes(q));
   let html = '';
   if (appItems.length) {
@@ -12739,6 +12739,12 @@ const PERMISSIONS=[
   ['View Analytics',true,true,true,true,true,true],
   ['Manage Accounting',true,false,true,false,true,false],
   ['View Accounting',true,true,true,false,true,false],
+  ['View Employer Fees',true,false,true,false,true,true],
+  ['View Invoices',true,true,true,false,true,false],
+  ['View Expenses',true,true,true,false,true,false],
+  ['View Office Funds',true,true,true,false,true,false],
+  ['View Agent Accounts',true,true,true,false,true,false],
+  ['View Country Rules',true,true,true,false,true,false],
   ['View Reports',true,false,true,false,true,false],
   ['Export Reports',true,false,true,false,true,false],
   ['Export Personal Data',true,false,true,true,false,false],
@@ -13619,20 +13625,11 @@ function switchAccTab(tab, el) {
 
   // Viewers get the Employers tab only — every other accounting tab exposes
   // agency-wide financials that are out of their scope.
-  if (_r === 'Viewer') {
-    if (tab !== 'employers') {
-      toast('Your role can only view the Employers tab', 'error');
-      return;
-    }
-  } else if (tab === 'controls' && !hasPermission('View Accounting')) {
-    toast('Your role cannot view accounting controls', 'error');
+  if (!_accTabAllowed(tab)) {   // every tab follows the permission matrix (employers / viewers: Employers tab only)
+    toast('Your role cannot open this section', 'error');
+    var first = _accAllowedTabs()[0];
+    if (first && first !== tab && currentAccTab !== first) switchAccTab(first);
     return;
-  } else if (tab === 'employers') {
-    // Employers tab — follows the permission matrix (plus scoped Viewers, above)
-    if (!_ovCanEmployers()) {
-      toast('Your role cannot view Employers', 'error');
-      return;
-    }
   }
   currentAccTab = tab;
   document.querySelectorAll('.acc-tab').forEach(function(t){ t.classList.remove('active'); });
@@ -13697,15 +13694,13 @@ function renderAccounting() {
   }
 
   // Non-viewers: restore any tabs a previous viewer session hid
-  document.querySelectorAll('.acc-tab').forEach(function(t){ t.style.display = ''; });
   var _statsEl0 = document.getElementById('accounting-stats');
   if (_statsEl0) _statsEl0.style.display = '';
 
-  // Hide Employers tab for non-Admin/Finance roles
-  if (_empTab) {
-    _empTab.style.display = _ovCanEmployers() ? '' : 'none';
-  }
-  renderAccOverview();
+  // Only the tabs this role may open are shown (Roles & Permissions); open the current one if allowed, else the first allowed
+  _accApplyTabs();
+  if (!_accTabAllowed(currentAccTab)) { var _none = document.getElementById('acc-overview'); if (_none) _none.innerHTML = '<div class="card" style="padding:24px;color:var(--muted)">Your role has no accounting sections.</div>'; return; }
+  if (currentAccTab === 'overview') renderAccOverview(); else switchAccTab(currentAccTab);
   if (typeof recalcOfficeLedgerBalances === 'function') recalcOfficeLedgerBalances();
   // Update Employers tab badge
   var _pendingFeeCount = getScopedEmployerFees().filter(function(f){ return f.status === 'Pending'; }).length;
@@ -13716,7 +13711,7 @@ function renderAccounting() {
       else t.style.color = '';
     }
   });
-  if (currentAccTab === 'employers') renderEmployerFees();
+  if (currentAccTab === 'employers' && !document.getElementById('acc-employers').classList.contains('active')) renderEmployerFees();
 }
 
 // ── OVERVIEW (server-side snapshot) ──────────────────────────────────
@@ -13740,10 +13735,29 @@ function _ovLedger(agentId) { viewAgentLedger(agentId); }
 function _ovM(v, cur, dp) { return _rMoney(v, cur || _ov.currency, dp === undefined ? 0 : dp); }
 function _ovSet(field, value) { _ov[field] = value; _ov.data = null; renderAccOverview(true); }
 
-function _ovCanEmployers() {
+// Which accounting tabs a role may open — driven by the Roles & Permissions matrix
+var _ACC_TAB_PERM = { overview: 'View Accounting', agents: 'View Agent Accounts', ledger: 'View Agent Accounts', commissions: 'View Agent Accounts',
+  expenses: 'View Expenses', employers: 'View Employer Fees', rules: 'View Country Rules', reports: 'View Reports', office: 'View Office Funds',
+  invoices: 'View Invoices', controls: 'View Accounting' };
+function _accTabAllowed(tab) {
   var r = getCurrentRole();
-  return r === 'Admin' || r === 'Finance' || hasPermission('Manage Employer Fees') || hasPermission('Settle Employer Fees');
+  if (r === 'Admin') return true;
+  if (r === 'Viewer') return tab === 'employers' && hasPermission('View Employer Fees');   // employers see only their own fees
+  if (!hasPermission('View Accounting')) return false;
+  if (tab === 'employers') return hasPermission('View Employer Fees');
+  return !!_ACC_TAB_PERM[tab] && hasPermission(_ACC_TAB_PERM[tab]);
 }
+function _accAllowedTabs() { return Object.keys(_ACC_TAB_PERM).filter(_accTabAllowed); }
+// show only the tabs this role may open; if the open tab is not allowed, move to the first allowed one
+function _accApplyTabs() {
+  document.querySelectorAll('.acc-tab[data-tab]').forEach(function(t) { t.style.display = _accTabAllowed(t.getAttribute('data-tab')) ? '' : 'none'; });
+  if (typeof currentAccTab !== 'undefined' && !_accTabAllowed(currentAccTab)) {
+    var first = _accAllowedTabs()[0];
+    if (first) { currentAccTab = first; return first; }
+  }
+  return null;
+}
+function _ovCanEmployers() { return _accTabAllowed('employers'); }
 
 async function _ovLoad() {
   if (!_isLiveSession()) return;
@@ -22120,6 +22134,8 @@ function _getRolePages(role) {
   if (role === 'Viewer' && allowed.indexOf('chat') === -1 && typeof _viewerCanDm === 'function' && _viewerCanDm()) allowed.push('chat');
   // Employers (viewer logins) with an account page also see their job orders
   if (allowed.indexOf('myaccount') !== -1 && allowed.indexOf('jobs') === -1) allowed.push('jobs');
+  // Accounting appears only if at least one of its sections is allowed
+  if (role !== 'Admin' && allowed.indexOf('accounting') !== -1 && typeof _accAllowedTabs === 'function' && !_accAllowedTabs().length) allowed.splice(allowed.indexOf('accounting'), 1);
   // Admin always gets everything regardless
   if (role === 'Admin') {
     Object.keys(PAGE_PERM_MAP).forEach(function(page){
@@ -22216,16 +22232,9 @@ function applyRBAC() {
     item.style.display = allowed ? '' : 'none';
   });
 
-  // 1b. Employers tab — Admin and Finance only
-  var empTab = document.getElementById('acc-tab-employers');
-  if (empTab) {
-    var canSeeEmployers = _ovCanEmployers();
-    empTab.style.display = canSeeEmployers ? '' : 'none';
-    // If currently on the employers tab but no longer allowed, redirect to overview
-    if (!canSeeEmployers && typeof currentAccTab !== 'undefined' && currentAccTab === 'employers') {
-      switchAccTab('overview');
-    }
-  }
+  // 1b. Accounting tabs — only those the role may open (Employers, Invoices, Expenses, Office Funds…)
+  var _movedTo = _accApplyTabs();
+  if (_movedTo && typeof currentPage !== 'undefined' && currentPage === 'accounting') switchAccTab(_movedTo);
 
   // 2. Show role badge in sidebar
   var roleEl = document.getElementById('sb-urole');
@@ -22351,12 +22360,13 @@ function _gateButtons() {
 // ── Patch nav() to block unauthorized page access ─────────────────────
 var _origNav = nav;
 nav = function(page) {
+  page = (typeof PAGE_ALIAS !== 'undefined' && PAGE_ALIAS[page]) || page;
   if (!canAccessPage(page)) {
-    toast('Access denied — your role (' + getCurrentRole() + ') cannot view this page', 'error');
-    // Redirect to first allowed page
+    // a page this role may not open (old link, bookmark, notification): go to the first allowed page instead
     var role     = getCurrentRole();
     var allowed  = ROLE_PAGES[role] || ['dashboard'];
-    _origNav(allowed[0]);
+    if (getCurrentUser()) toast('Your role cannot open that page', 'info');
+    _origNav(allowed.indexOf('dashboard') !== -1 ? 'dashboard' : (allowed[0] || 'dashboard'));
     return;
   }
   _origNav(page);
