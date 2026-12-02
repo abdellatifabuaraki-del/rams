@@ -2811,6 +2811,17 @@ button[disabled][data-rbac-locked] {
         </div>
         <div class="form-row">
           <div class="form-group">
+            <label class="form-label">Employer E-mail</label>
+            <input type="email" class="form-input" id="j-employer-email" maxlength="160" placeholder="e.g. hr@employer.com" autocomplete="off">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Employer Phone</label>
+            <input type="tel" class="form-input" id="j-employer-phone" maxlength="60" placeholder="e.g. +965 6640 8132" autocomplete="off">
+          </div>
+        </div>
+        <div id="j-contact-hint" style="font-size:11.5px;color:var(--muted);margin:-4px 0 10px">Saved on the employer, so invoices and bio-data e-mails fill in this address automatically.</div>
+        <div class="form-row">
+          <div class="form-group">
             <label class="form-label">Category</label>
             <select class="form-input" id="j-category">
               <option value="">— Select Category —</option>
@@ -10527,7 +10538,8 @@ async function _joOpen(id) {
   if (typeof currentPage !== 'undefined' && currentPage !== 'jobs') nav('jobs');
   var set = function(i, h) { var el = document.getElementById(i); if (el) el.innerHTML = h; };
   set('jd-title', escapeHtml(o.employer) + (o.order_ref ? ' <span style="font-size:12px;font-weight:600;color:var(--muted);font-family:\'IBM Plex Mono\',monospace">' + escapeHtml(o.order_ref) + '</span>' : ''));
-  set('jd-sub', escapeHtml(o.country) + (o.category ? ' · ' + escapeHtml(o.category) : '') + ' · ' + _joDeadline(o) + ' · ' + _joPill(o.status) + (o.on_website ? ' · 🌐 on website' : ''));
+  set('jd-sub', escapeHtml(o.country) + (o.category ? ' · ' + escapeHtml(o.category) : '') + ' · ' + _joDeadline(o) + ' · ' + _joPill(o.status) + (o.on_website ? ' · 🌐 on website' : '') +
+    (o.employer_email || o.employer_phone ? '<div style="margin-top:4px;font-size:12.5px">' + (o.employer_email ? '✉ <a href="mailto:' + escapeHtml(o.employer_email) + '" style="color:var(--brand)">' + escapeHtml(o.employer_email) + '</a>' : '') + (o.employer_email && o.employer_phone ? ' &nbsp;·&nbsp; ' : '') + (o.employer_phone ? '☎ <a href="tel:' + escapeHtml(o.employer_phone.replace(/[^+\d]/g, '')) + '" style="color:var(--brand)">' + escapeHtml(o.employer_phone) + '</a>' : '') + '</div>' : ''));
   var tile = function(label, val, warn) { return '<div style="background:var(--s2);border-radius:10px;padding:10px 12px;min-width:92px"><div style="font-size:18px;font-weight:800;color:' + (warn ? 'var(--red)' : 'var(--text)') + '">' + val + '</div><div style="font-size:11px;color:var(--muted)">' + label + '</div></div>'; };
   var docs = o.documents && o.documents.checked ? o.documents.ready + '/' + o.documents.checked : '—';
   var fp = o.fees || {};
@@ -10631,7 +10643,7 @@ function _joShowErrors(fields, message) {
   _joClearErrors();
   var b = document.getElementById('j-errors'), rows = document.querySelectorAll('#j-positions-list > div[id^="pos-row-"]'), first = null;
   var bad = function(el) { if (el) { el.classList.add('field-bad'); el.style.borderColor = 'var(--red)'; if (!first) first = el; } };
-  var map = { employer: 'j-employer', country: 'j-country', category: 'j-category', deadline: 'j-deadline', status: 'j-status', reason: 'j-reason' };
+  var map = { employer: 'j-employer', employer_email: 'j-employer-email', employer_phone: 'j-employer-phone', country: 'j-country', category: 'j-category', deadline: 'j-deadline', status: 'j-status', reason: 'j-reason' };
   var msgs = [];
   Object.keys(fields || {}).forEach(function(k) {
     var m = /^positions\[(\d+)\]\.(\w+)$/.exec(k);
@@ -10647,7 +10659,7 @@ function _joShowErrors(fields, message) {
 }
 function _resetJobModal() {
   _jo.editing = null;
-  ['j-edit-id', 'j-edit-dbid', 'j-version', 'j-employer', 'j-country', 'j-category', 'j-deadline', 'j-reason'].forEach(function(i) { var el = document.getElementById(i); if (el) el.value = ''; });
+  ['j-edit-id', 'j-edit-dbid', 'j-version', 'j-employer', 'j-employer-email', 'j-employer-phone', 'j-country', 'j-category', 'j-deadline', 'j-reason'].forEach(function(i) { var el = document.getElementById(i); if (el) el.value = ''; });
   var st = document.getElementById('j-status'); if (st) st.value = 'Active';
   var rr = document.getElementById('j-reason-row'); if (rr) rr.style.display = 'none';
   document.getElementById('j-positions-list').innerHTML = '';
@@ -10674,6 +10686,7 @@ function _joFill(o) {
   document.getElementById('j-submit-btn').textContent = 'Save Changes';
   document.getElementById('j-edit-id').value = o.order_id; document.getElementById('j-version').value = o.version || '';
   document.getElementById('j-employer').value = o.employer || ''; document.getElementById('j-country').value = o.country || '';
+  document.getElementById('j-employer-email').value = o.employer_email || ''; document.getElementById('j-employer-phone').value = o.employer_phone || '';
   document.getElementById('j-category').value = o.category || ''; document.getElementById('j-deadline').value = o.deadline || '';
   var dl = document.getElementById('j-deadline'); if (dl) dl.removeAttribute('min');
   document.getElementById('j-status').value = curManual;
@@ -10696,7 +10709,7 @@ async function saveJob() {
   if (!hasPermission('Manage Job Orders')) { toast('Your role cannot manage job orders', 'error'); return; }
   var g = function(i) { var el = document.getElementById(i); return el ? el.value : ''; };
   var positions = _getPositionsFromModal();
-  var payload = { order_id: g('j-edit-id') || undefined, expected_version: g('j-version') || undefined, employer: g('j-employer').trim(), country: g('j-country').trim(), category: g('j-category'),
+  var payload = { order_id: g('j-edit-id') || undefined, expected_version: g('j-version') || undefined, employer: g('j-employer').trim(), employer_email: g('j-employer-email').trim(), employer_phone: g('j-employer-phone').trim(), country: g('j-country').trim(), category: g('j-category'),
     deadline: g('j-deadline') || null, status: g('j-status') || 'Active', reason: g('j-reason').trim(), post_to_website: g('j-post-website') !== 'false', positions: positions };
   _joClearErrors();
   if (!_isLiveSession()) {                                      // demo mode: keep it on this device only
